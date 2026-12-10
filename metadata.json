@@ -1,0 +1,6 @@
+{
+  "name": "NBS Smart AI Inventory Scanner",
+  "description": "Mobile-first inventory scanner, stock tracker, and reporting app for NBS Robinsons Palawan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">NBS Smart AI Inventory Scanner</string>
+    <string name="brand_short">NBS SALES</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_report">Report</string>
+    <string name="nav_branches">Branches</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_history">History</string>
+</resources>
