@@ -62,8 +62,9 @@ data class EomCountInput(
     val productCode: String,
     val itemDescription: String,
     val supplierCategory: String,
-    val systemQty: Int,
-    val actualQty: Int
+    val pastQty: Int,
+    val actualQty: Int,
+    val soldPcs: Int = maxOf(0, pastQty - actualQty)
 )
 
 sealed interface RestoreBackupResult {
@@ -288,7 +289,8 @@ class SalesRepository(private val salesDao: SalesDao) {
         allowClearCategory: Boolean = false,
         recordedDate: String,
         pastInventory: Int,
-        newInventory: Int
+        newInventory: Int,
+        soldPcs: Int = maxOf(0, pastInventory - newInventory)
     ): SaveInventoryResult {
         val code = rawProductCode.trim().uppercase()
         if (code.isEmpty()) {
@@ -318,6 +320,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                 recordedDate = recordedDate,
                 pastInventory = pastInventory,
                 newInventory = newInventory,
+                soldPcs = soldPcs,
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
@@ -333,6 +336,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                 recordedDate = recordedDate,
                 pastInventory = pastInventory,
                 newInventory = newInventory,
+                soldPcs = soldPcs,
                 createdAtMillis = existing?.createdAtMillis ?: now,
                 updatedAtMillis = now
             )
@@ -571,6 +575,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                     recordedDate = recordedDate,
                     pastInventory = previousStock,
                     newInventory = nextStock,
+                    soldPcs = maxOf(0, previousStock - nextStock),
                     createdAtMillis = now,
                     updatedAtMillis = now
                 )
@@ -653,6 +658,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                 recordedDate = invDate,
                 pastInventory = previousStock,
                 newInventory = updatedStock,
+                soldPcs = 0,
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
@@ -680,6 +686,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                 recordedDate = latestInv?.recordedDate ?: existing.deliveryDate,
                 pastInventory = previousStock,
                 newInventory = revertedStock,
+                soldPcs = 0,
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
@@ -702,7 +709,6 @@ class SalesRepository(private val salesDao: SalesDao) {
         val entities = items.map { input ->
             val code = input.productCode.trim().uppercase()
             val supplier = SupplierCatalog.normalize(input.supplierCategory)
-            val variance = input.actualQty - input.systemQty
             EomInventoryRecordEntity(
                 branchCode = branchCode,
                 yearMonth = yearMonth,
@@ -710,19 +716,45 @@ class SalesRepository(private val salesDao: SalesDao) {
                 productCode = code,
                 itemDescription = input.itemDescription.trim(),
                 supplierCategory = supplier,
-                systemQty = input.systemQty,
+                systemQty = input.pastQty,
                 actualQty = input.actualQty,
-                varianceQty = variance,
+                varianceQty = input.actualQty - input.pastQty,
+                pastQty = input.pastQty,
+                soldPcs = input.soldPcs,
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
         }
         salesDao.deleteEomForBranchAndMonth(branchCode, yearMonth)
         salesDao.upsertEomRecords(entities)
+
+        // Carry forward saved Qty Actual so it becomes the new Past Quantity for the next cycle
+        var seqOffset = 1L
+        for (input in items) {
+            val code = input.productCode.trim().uppercase()
+            val latestInv = salesDao.getLatestInventoryForBranchAndProduct(branchCode, code)
+            if (latestInv == null || latestInv.newInventory != input.actualQty) {
+                val ts = maxOf(now + seqOffset, (latestInv?.createdAtMillis ?: 0L) + 1L)
+                seqOffset++
+                salesDao.insertInventoryRecord(
+                    InventoryRecordEntity(
+                        branchCode = branchCode,
+                        productCode = code,
+                        itemDescription = input.itemDescription.trim(),
+                        recordedDate = if (latestInv != null && eomDate < latestInv.recordedDate) latestInv.recordedDate else eomDate,
+                        pastInventory = input.pastQty,
+                        newInventory = input.actualQty,
+                        soldPcs = input.soldPcs,
+                        createdAtMillis = ts,
+                        updatedAtMillis = ts
+                    )
+                )
+            }
+        }
         return SaveEomResult.Success(entities.size)
     }
 
-    // --- JSON Backup & Restore (Schema v3, backwards-compatible with v1/v2) ---
+    // --- JSON Backup & Restore (Schema v4, backwards-compatible with v1/v2/v3) ---
 
     suspend fun exportBackupJson(): String {
         val branches = salesDao.getBranchesOnce().ifEmpty { BranchCatalog.initialBranches }
@@ -734,8 +766,8 @@ class SalesRepository(private val salesDao: SalesDao) {
         val eomRecords = salesDao.getAllEomRecordsOnce()
 
         val root = JSONObject()
-        root.put("schemaVersion", 3)
-        root.put("app", "NBS_DAILY_SALES_MONITOR")
+        root.put("schemaVersion", 4)
+        root.put("app", "MY_SALE_REPORT")
         root.put("exportedAtIso", Formatters.todayIsoManila())
         root.put("exportedAtMillis", System.currentTimeMillis())
 
@@ -789,6 +821,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                     put("recordedDate", inv.recordedDate)
                     put("pastInventory", inv.pastInventory)
                     put("newInventory", inv.newInventory)
+                    put("soldPcs", inv.soldPcs)
                     put("createdAtMillis", inv.createdAtMillis)
                     put("updatedAtMillis", inv.updatedAtMillis)
                 }
@@ -826,9 +859,9 @@ class SalesRepository(private val salesDao: SalesDao) {
                     put("productCode", eom.productCode)
                     put("itemDescription", eom.itemDescription)
                     put("supplierCategory", eom.supplierCategory)
-                    put("systemQty", eom.systemQty)
+                    put("pastQty", eom.pastQty)
                     put("actualQty", eom.actualQty)
-                    put("varianceQty", eom.varianceQty)
+                    put("soldPcs", eom.soldPcs)
                     put("createdAtMillis", eom.createdAtMillis)
                     put("updatedAtMillis", eom.updatedAtMillis)
                 }
@@ -1015,6 +1048,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                     val date = obj.optString("recordedDate").trim()
                     val pastInv = obj.optInt("pastInventory", 0)
                     val newInv = obj.optInt("newInventory", 0)
+                    val soldPcs = if (obj.has("soldPcs")) obj.optInt("soldPcs", 0) else maxOf(0, pastInv - newInv)
                     val desc = obj.optString("itemDescription", "").trim()
                     if (branchCode.isNotEmpty() && code.isNotEmpty() && Formatters.parseIsoDate(date) != null) {
                         parsedInventory.add(
@@ -1025,6 +1059,7 @@ class SalesRepository(private val salesDao: SalesDao) {
                                 recordedDate = date,
                                 pastInventory = pastInv,
                                 newInventory = newInv,
+                                soldPcs = soldPcs,
                                 createdAtMillis = obj.optLong("createdAtMillis", now),
                                 updatedAtMillis = obj.optLong("updatedAtMillis", now)
                             )
@@ -1079,6 +1114,9 @@ class SalesRepository(private val salesDao: SalesDao) {
                     val ym = obj.optString("yearMonth").trim()
                     val code = obj.optString("productCode").trim().uppercase()
                     if (branchCode.isNotEmpty() && ym.isNotEmpty() && code.isNotEmpty()) {
+                        val past = if (obj.has("pastQty")) obj.optInt("pastQty", 0) else obj.optInt("systemQty", 0)
+                        val actual = obj.optInt("actualQty", 0)
+                        val sold = if (obj.has("soldPcs")) obj.optInt("soldPcs", 0) else maxOf(0, past - actual)
                         parsedEom.add(
                             EomInventoryRecordEntity(
                                 branchCode = branchCode,
@@ -1087,9 +1125,11 @@ class SalesRepository(private val salesDao: SalesDao) {
                                 productCode = code,
                                 itemDescription = obj.optString("itemDescription", "").trim(),
                                 supplierCategory = SupplierCatalog.normalize(obj.optString("supplierCategory", "")),
-                                systemQty = obj.optInt("systemQty", 0),
-                                actualQty = obj.optInt("actualQty", 0),
-                                varianceQty = obj.optInt("varianceQty", 0),
+                                systemQty = past,
+                                actualQty = actual,
+                                varianceQty = actual - past,
+                                pastQty = past,
+                                soldPcs = sold,
                                 createdAtMillis = obj.optLong("createdAtMillis", now),
                                 updatedAtMillis = obj.optLong("updatedAtMillis", now)
                             )

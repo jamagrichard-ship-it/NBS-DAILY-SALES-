@@ -273,6 +273,7 @@ fun NbsSalesMonitorApp(viewModel: SalesViewModel) {
                         onAddSupplierClick = { showAddSupplierDialog = true },
                         onPastInventoryChanged = viewModel::onInventoryPastChanged,
                         onNewInventoryChanged = viewModel::onInventoryNewChanged,
+                        onSoldPcsChanged = viewModel::onInventorySoldPcsChanged,
                         onSaveInventoryEntry = viewModel::saveInventoryEntry,
                         onCancelEdit = viewModel::cancelInventoryEditing,
                         onSearchChanged = viewModel::updateInventorySearchQuery,
@@ -289,7 +290,8 @@ fun NbsSalesMonitorApp(viewModel: SalesViewModel) {
                             onSelectDate = viewModel::selectEomDate,
                             onSelectSupplierFilter = viewModel::selectEomSupplierFilter,
                             onActualCountChanged = viewModel::onEomActualCountChanged,
-                            onPrefillFromSystem = viewModel::prefillEomActualsFromSystem,
+                            onSoldPcsChanged = viewModel::onEomSoldPcsChanged,
+                            onPrefillFromPast = viewModel::prefillEomActualsFromPast,
                             onExportBlankoPdf = { share -> viewModel.exportEomBlankoPdf(context, share) },
                             onSaveAndExportPassPdf = { share, alsoPdf ->
                                 viewModel.saveAndExportEomPassPdf(context, share, alsoPdf)

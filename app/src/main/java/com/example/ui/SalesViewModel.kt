@@ -256,7 +256,8 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                     itemDescription = rec.itemDescription,
                     supplierCategory = category,
                     pastInventory = rec.pastInventory,
-                    newInventory = rec.newInventory
+                    newInventory = rec.newInventory,
+                    soldPcs = rec.soldPcs
                 )
             }
             .filter { row ->
@@ -268,6 +269,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 catMatch && queryMatch
             }
+        val latestStockByBranchAndCode = latestByBranchAndCode.mapValues { it.value.newInventory }
 
         // EOM Display Rows for selected branch + month + optional supplier filter
         val eomBranch = ui.eomDraft.selectedBranchCode
@@ -294,12 +296,17 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             val desc = master?.description?.takeIf { it.isNotBlank() }
                 ?: inv?.itemDescription?.takeIf { it.isNotBlank() }
                 ?: savedEom?.itemDescription.orEmpty()
+            val pastBaseline = when {
+                savedEom != null -> if (savedEom.pastQty != 0 || savedEom.soldPcs != 0 || savedEom.systemQty == 0) savedEom.pastQty else savedEom.systemQty
+                else -> inv?.newInventory ?: 0
+            }
             EomDisplayRow(
                 productCode = code,
                 itemDescription = desc,
                 supplierCategory = supplier,
-                systemQty = inv?.newInventory ?: savedEom?.systemQty ?: 0,
-                savedActualQty = savedEom?.actualQty
+                pastQty = pastBaseline,
+                savedActualQty = savedEom?.actualQty,
+                savedSoldPcs = savedEom?.soldPcs
             )
         }
 
@@ -398,6 +405,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             inventorySearchQuery = ui.inventorySearch,
             inventoryCategoryFilter = ui.inventoryCategoryFilter,
             activeBranchInventoryTable = activeBranchTable,
+            latestStockByBranchAndCode = latestStockByBranchAndCode,
             allInventoryRecordsResolved = resolvedInventory,
             inventoryHistoryFilter = ui.inventoryHistoryFilter,
             filteredInventoryHistory = filteredInvHistory,
@@ -1034,6 +1042,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                 editingRecordId = null,
                 itemCodeInput = code,
                 newInventoryInput = if (alreadyInDraft) it.newInventoryInput else "",
+                soldPcsInput = if (alreadyInDraft) it.soldPcsInput else "",
                 validationError = null
             )
         }
@@ -1041,9 +1050,9 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             resolveMasterAndPastInventory(branchCode, code, overwriteDescription = true)
             val master = repository.getProductByCode(code)
             val msg = if (master != null) {
-                "Scanned $code (${master.description.ifBlank { "Saved item" }}). Enter New Inventory."
+                "Scanned $code (${master.description.ifBlank { "Saved item" }}). Enter Qty Actual or Sold Pcs."
             } else {
-                "Scanned new barcode $code. Select Supplier & enter New Inventory."
+                "Scanned new barcode $code. Select Supplier & enter Qty Actual or Sold Pcs."
             }
             _events.emit(UiEvent.ShowMessage(msg))
         }
@@ -1085,13 +1094,21 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 current.pastInventoryInput
             }
+            val pastNum = updatedPast.toIntOrNull()
+            val actualNum = current.newInventoryInput.trim().toIntOrNull()
+            val updatedSold = if (current.editingRecordId == null && pastNum != null && actualNum != null) {
+                maxOf(0, pastNum - actualNum).toString()
+            } else {
+                current.soldPcsInput
+            }
             current.copy(
                 recognizedProduct = master,
                 itemDescriptionInput = updatedDesc,
                 supplierCategoryInput = updatedCategory,
                 categoryTouched = if (overwriteDescription && master != null) false else current.categoryTouched,
                 autoRetrievedPastInventory = lastNew,
-                pastInventoryInput = updatedPast
+                pastInventoryInput = updatedPast,
+                soldPcsInput = updatedSold
             )
         }
     }
@@ -1114,12 +1131,63 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onInventoryPastChanged(value: String) {
         val cleaned = filterSignedInt(value)
-        _inventoryDraft.update { it.copy(pastInventoryInput = cleaned, validationError = null) }
+        _inventoryDraft.update { current ->
+            val pastNum = cleaned.toIntOrNull()
+            val actualNum = current.newInventoryInput.trim().toIntOrNull()
+            val soldNum = current.soldPcsInput.trim().toIntOrNull()
+            val nextSold = if (pastNum != null && actualNum != null) {
+                maxOf(0, pastNum - actualNum).toString()
+            } else {
+                current.soldPcsInput
+            }
+            val nextActual = if (actualNum == null && pastNum != null && soldNum != null) {
+                (pastNum - soldNum).toString()
+            } else {
+                current.newInventoryInput
+            }
+            current.copy(
+                pastInventoryInput = cleaned,
+                newInventoryInput = nextActual,
+                soldPcsInput = nextSold,
+                validationError = null
+            )
+        }
     }
 
     fun onInventoryNewChanged(value: String) {
         val cleaned = filterSignedInt(value)
-        _inventoryDraft.update { it.copy(newInventoryInput = cleaned, validationError = null) }
+        _inventoryDraft.update { current ->
+            val pastNum = current.pastInventoryInput.trim().toIntOrNull()
+            val actualNum = cleaned.toIntOrNull()
+            val nextSold = when {
+                cleaned.isEmpty() -> ""
+                pastNum != null && actualNum != null -> maxOf(0, pastNum - actualNum).toString()
+                else -> current.soldPcsInput
+            }
+            current.copy(
+                newInventoryInput = cleaned,
+                soldPcsInput = nextSold,
+                validationError = null
+            )
+        }
+    }
+
+    fun onInventorySoldPcsChanged(value: String) {
+        val digits = value.filter { it.isDigit() }
+        _inventoryDraft.update { current ->
+            val pastNum = current.pastInventoryInput.trim().toIntOrNull() ?: 0
+            val soldNum = digits.toIntOrNull()
+            val nextActual = when {
+                digits.isEmpty() -> ""
+                soldNum != null -> (pastNum - soldNum).toString()
+                else -> current.newInventoryInput
+            }
+            current.copy(
+                soldPcsInput = digits,
+                newInventoryInput = nextActual,
+                validationError = null
+            )
+        }
     }
 
     private fun filterSignedInt(raw: String): String {
@@ -1142,6 +1210,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                 categoryTouched = false,
                 pastInventoryInput = row.newInventory.toString(),
                 newInventoryInput = "",
+                soldPcsInput = "",
                 recognizedProduct = uiState.value.productsByCode[row.itemCode],
                 autoRetrievedPastInventory = row.newInventory,
                 validationError = null
@@ -1161,6 +1230,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             categoryTouched = false,
             pastInventoryInput = record.pastInventory.toString(),
             newInventoryInput = record.newInventory.toString(),
+            soldPcsInput = record.soldPcs.toString(),
             recognizedProduct = master,
             autoRetrievedPastInventory = null
         )
@@ -1179,7 +1249,8 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
         val code = d.itemCodeInput.trim().uppercase()
         val supplier = SupplierCatalog.normalize(d.supplierCategoryInput)
         val past = d.pastInventoryInput.trim().toIntOrNull()
-        val newInv = d.newInventoryInput.trim().toIntOrNull()
+        val soldInputNum = d.soldPcsInput.trim().toIntOrNull()
+        val actualInputNum = d.newInventoryInput.trim().toIntOrNull()
 
         if (code.isEmpty()) {
             _inventoryDraft.update { it.copy(validationError = "Enter an Item Code (e.g. K3511-BK).") }
@@ -1192,13 +1263,15 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (past == null) {
-            _inventoryDraft.update { it.copy(validationError = "Enter a valid Past Inventory integer.") }
+            _inventoryDraft.update { it.copy(validationError = "Enter a valid Past Quantity integer.") }
             return
         }
-        if (newInv == null) {
-            _inventoryDraft.update { it.copy(validationError = "Enter the counted New Inventory quantity.") }
+        val finalActual = actualInputNum ?: soldInputNum?.let { past - it }
+        if (finalActual == null) {
+            _inventoryDraft.update { it.copy(validationError = "Enter Qty Actual or Sold Pcs.") }
             return
         }
+        val finalSold = soldInputNum ?: maxOf(0, past - finalActual)
 
         viewModelScope.launch {
             _inventoryDraft.update { it.copy(isSaving = true, validationError = null) }
@@ -1212,7 +1285,8 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                     allowClearCategory = d.categoryTouched,
                     recordedDate = d.recordedDateIso,
                     pastInventory = past,
-                    newInventory = newInv
+                    newInventory = finalActual,
+                    soldPcs = finalSold
                 )
             ) {
                 is SaveInventoryResult.Success -> {
@@ -1223,9 +1297,9 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                     _events.emit(
                         UiEvent.ShowMessage(
                             if (res.isUpdate) {
-                                "Updated inventory record for $code."
+                                "Updated $code: Qty Actual $finalActual is now baseline Past Quantity."
                             } else {
-                                "Saved $code ($newInv) & registered in Masterlist."
+                                "Saved $code (Qty Actual: $finalActual • Sold: $finalSold pcs)."
                             }
                         )
                     )
@@ -1269,11 +1343,15 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
     // --- End-of-Month (EOM) Inventory Actions (Blanko & Pass Inventory Qty) ---
 
     fun selectEomBranch(branchCode: String) {
-        _eomDraft.update { it.copy(selectedBranchCode = branchCode, actualCountsByCode = emptyMap()) }
+        _eomDraft.update {
+            it.copy(selectedBranchCode = branchCode, actualCountsByCode = emptyMap(), soldPcsByCode = emptyMap())
+        }
     }
 
     fun selectEomMonth(yearMonth: String) {
-        _eomDraft.update { it.copy(selectedYearMonth = yearMonth, actualCountsByCode = emptyMap()) }
+        _eomDraft.update {
+            it.copy(selectedYearMonth = yearMonth, actualCountsByCode = emptyMap(), soldPcsByCode = emptyMap())
+        }
     }
 
     fun selectEomDate(isoDate: String) {
@@ -1291,25 +1369,62 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onEomActualCountChanged(productCode: String, rawValue: String) {
         val cleaned = filterSignedInt(rawValue)
+        val past = uiState.value.eomDisplayRows.firstOrNull { it.productCode == productCode }?.pastQty ?: 0
+        val parsedActual = cleaned.toIntOrNull()
         _eomDraft.update { current ->
+            val nextSoldMap = if (cleaned.isEmpty()) {
+                current.soldPcsByCode - productCode
+            } else if (parsedActual != null) {
+                current.soldPcsByCode + (productCode to maxOf(0, past - parsedActual).toString())
+            } else {
+                current.soldPcsByCode
+            }
             current.copy(
-                actualCountsByCode = current.actualCountsByCode + (productCode to cleaned)
+                actualCountsByCode = current.actualCountsByCode + (productCode to cleaned),
+                soldPcsByCode = nextSoldMap
             )
         }
     }
 
-    fun prefillEomActualsFromSystem() {
-        val rows = uiState.value.eomDisplayRows
-        val filled = rows.associate { row ->
-            val currentInput = _eomDraft.value.actualCountsByCode[row.productCode]
-            val value = if (!currentInput.isNullOrBlank()) {
-                currentInput
+    fun onEomSoldPcsChanged(productCode: String, rawValue: String) {
+        val digits = rawValue.filter { it.isDigit() }
+        val past = uiState.value.eomDisplayRows.firstOrNull { it.productCode == productCode }?.pastQty ?: 0
+        val parsedSold = digits.toIntOrNull()
+        _eomDraft.update { current ->
+            val nextActualMap = if (digits.isEmpty()) {
+                current.actualCountsByCode - productCode
+            } else if (parsedSold != null) {
+                current.actualCountsByCode + (productCode to (past - parsedSold).toString())
             } else {
-                (row.savedActualQty ?: row.systemQty).toString()
+                current.actualCountsByCode
             }
-            row.productCode to value
+            current.copy(
+                soldPcsByCode = current.soldPcsByCode + (productCode to digits),
+                actualCountsByCode = nextActualMap
+            )
         }
-        _eomDraft.update { it.copy(actualCountsByCode = filled) }
+    }
+
+    fun prefillEomActualsFromPast() {
+        val rows = uiState.value.eomDisplayRows
+        val filledActuals = mutableMapOf<String, String>()
+        val filledSold = mutableMapOf<String, String>()
+        for (row in rows) {
+            val currentActual = _eomDraft.value.actualCountsByCode[row.productCode]
+            val currentSold = _eomDraft.value.soldPcsByCode[row.productCode]
+            val actual = currentActual?.toIntOrNull()
+                ?: currentSold?.toIntOrNull()?.let { row.pastQty - it }
+                ?: row.savedActualQty
+                ?: row.pastQty
+            val sold = currentSold?.toIntOrNull()
+                ?: row.savedSoldPcs
+                ?: maxOf(0, row.pastQty - actual)
+            filledActuals[row.productCode] = actual.toString()
+            filledSold[row.productCode] = sold.toString()
+        }
+        _eomDraft.update {
+            it.copy(actualCountsByCode = filledActuals, soldPcsByCode = filledSold)
+        }
     }
 
     fun exportEomBlankoPdf(context: Context, shareDirectly: Boolean) {
@@ -1320,8 +1435,9 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                 itemCode = it.productCode,
                 itemDescription = it.itemDescription,
                 supplierCategory = it.supplierCategory,
-                systemQty = it.systemQty,
-                actualQty = null
+                pastQty = it.pastQty,
+                actualQty = null,
+                soldPcs = 0
             )
         }
         if (rows.isEmpty()) {
@@ -1338,7 +1454,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             supplierFilter = d.supplierFilter,
             rows = rows
         )
-        val fileName = "NBS_EOM_Blanko_${branch.code}_${d.selectedYearMonth}.pdf"
+        val fileName = "MY_SALE_REPORT_EOM_Blanko_${branch.code}_${d.selectedYearMonth}.pdf"
         if (shareDirectly) {
             ExportManager.shareFileBytes(context, fileName, "application/pdf", bytes, "Share EOM Blanko Sheet PDF")
         } else {
@@ -1357,14 +1473,17 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val inputs = rows.map { row ->
-            val entered = d.actualCountsByCode[row.productCode]?.trim()?.toIntOrNull()
-            val actual = entered ?: row.savedActualQty ?: row.systemQty
+            val enteredActual = d.actualCountsByCode[row.productCode]?.trim()?.toIntOrNull()
+            val enteredSold = d.soldPcsByCode[row.productCode]?.trim()?.toIntOrNull()
+            val actual = enteredActual ?: enteredSold?.let { row.pastQty - it } ?: row.savedActualQty ?: row.pastQty
+            val sold = enteredSold ?: maxOf(0, row.pastQty - actual)
             EomCountInput(
                 productCode = row.productCode,
                 itemDescription = row.itemDescription,
                 supplierCategory = row.supplierCategory,
-                systemQty = row.systemQty,
-                actualQty = actual
+                pastQty = row.pastQty,
+                actualQty = actual,
+                soldPcs = sold
             )
         }
         viewModelScope.launch {
@@ -1387,8 +1506,9 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                                 itemCode = it.productCode,
                                 itemDescription = it.itemDescription,
                                 supplierCategory = it.supplierCategory,
-                                systemQty = it.systemQty,
-                                actualQty = it.actualQty
+                                pastQty = it.pastQty,
+                                actualQty = it.actualQty,
+                                soldPcs = it.soldPcs
                             )
                         }
                         val bytes = ExportManager.buildEomPassInventoryPdfBytes(
@@ -1398,7 +1518,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                             supplierFilter = d.supplierFilter,
                             rows = exportRows
                         )
-                        val fileName = "NBS_EOM_Pass_Inventory_${branch.code}_${d.selectedYearMonth}.pdf"
+                        val fileName = "MY_SALE_REPORT_EOM_Pass_Inventory_${branch.code}_${d.selectedYearMonth}.pdf"
                         if (shareDirectly) {
                             ExportManager.shareFileBytes(
                                 context,
@@ -1411,7 +1531,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                             _pendingFileSave.value = PendingFileSave(fileName, "application/pdf", bytes)
                         }
                     }
-                    _events.emit(UiEvent.ShowMessage("Saved EOM Pass Inventory Qty for ${res.savedCount} item(s)."))
+                    _events.emit(UiEvent.ShowMessage("Saved EOM counts for ${res.savedCount} item(s). Qty Actual is now the next Past Quantity."))
                 }
 
                 is SaveEomResult.Error -> {
@@ -1599,7 +1719,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             branchesByCode = state.branchesByCode
         )
         val scope = state.deliveryFilter.branchCodeFilter ?: "ALL"
-        val fileName = "NBS_Delivery_DR_Log_${scope}_${Formatters.todayIsoManila()}.pdf"
+        val fileName = "MY_SALE_REPORT_Delivery_DR_Log_${scope}_${Formatters.todayIsoManila()}.pdf"
         if (shareDirectly) {
             ExportManager.shareFileBytes(context, fileName, "application/pdf", bytes, "Share Delivery DR Log PDF")
         } else {
@@ -1793,7 +1913,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                 reportWithItems.report.reportDate
             )
         val text = Formatters.generateDailyReportText(reportWithItems, branch, mtd)
-        ExportManager.copyTextToClipboard(context, "NBS Daily Sales Report", text)
+        ExportManager.copyTextToClipboard(context, "MY SALE REPORT - Daily Sales", text)
         viewModelScope.launch {
             _events.emit(UiEvent.ShowMessage("Report copied! Ready to paste in Messenger or Viber."))
         }
@@ -1812,7 +1932,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
         val text = Formatters.generateDailyReportText(reportWithItems, branch, mtd)
         ExportManager.sharePlainText(
             context = context,
-            title = "NBS Daily Sales Report - ${branch.code}",
+            title = "MY SALE REPORT - ${branch.code}",
             text = text
         )
     }
@@ -1837,7 +1957,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             mtdSalesCentavos = mtd,
             productsByCode = state.productsByCode
         )
-        val fileName = "NBS_Daily_Sales_${branch.code}_${reportWithItems.report.reportDate}.pdf"
+        val fileName = "MY_SALE_REPORT_Daily_${branch.code}_${reportWithItems.report.reportDate}.pdf"
         if (shareDirectly) {
             ExportManager.shareFileBytes(
                 context = context,
@@ -1888,7 +2008,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
         )
         val scopeSuffix = branchCode ?: "ALL"
         val dateSuffix = exactDateIso ?: yearMonth
-        val fileName = "NBS_${category.fileSlug}_${scopeSuffix}_$dateSuffix.pdf"
+        val fileName = "MY_SALE_REPORT_${category.fileSlug}_${scopeSuffix}_$dateSuffix.pdf"
         if (shareDirectly) {
             ExportManager.shareFileBytes(
                 context = context,
@@ -1915,14 +2035,14 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
             branchesByCode = state.branchesByCode,
             mtdByReportId = state.dashboard.mtdByReportId
         )
-        val fileName = "NBS_Sales_Data_${Formatters.todayIsoManila()}.csv"
+        val fileName = "MY_SALE_REPORT_Sales_${Formatters.todayIsoManila()}.csv"
         if (shareDirectly) {
             ExportManager.shareFileBytes(
                 context = context,
                 fileName = fileName,
                 mimeType = "text/csv",
                 bytes = bytes,
-                chooserTitle = "Share NBS Sales CSV"
+                chooserTitle = "Share Sales CSV"
             )
         } else {
             _pendingFileSave.value = PendingFileSave(fileName, "text/csv", bytes)
@@ -1941,6 +2061,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
                 itemDescription = it.itemDescription,
                 pastInventory = it.pastInventory,
                 newInventory = it.newInventory,
+                soldPcs = it.soldPcs,
                 supplierCategory = it.supplierCategory
             )
         }
@@ -1956,17 +2077,17 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
 
         val (fileName, mimeType, bytes) = when (format) {
             InventoryExportFormat.PDF -> Triple(
-                "NBS_Inventory_${branchCode}_$dateIso.pdf",
+                "MY_SALE_REPORT_Inventory_${branchCode}_$dateIso.pdf",
                 "application/pdf",
                 ExportManager.buildInventoryPdfBytes(branch, dateIso, rows)
             )
             InventoryExportFormat.XLSX -> Triple(
-                "NBS_Inventory_${branchCode}_$dateIso.xlsx",
+                "MY_SALE_REPORT_Inventory_${branchCode}_$dateIso.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 ExportManager.buildInventoryXlsxBytes(branch, rows)
             )
             InventoryExportFormat.CSV -> Triple(
-                "NBS_Inventory_${branchCode}_$dateIso.csv",
+                "MY_SALE_REPORT_Inventory_${branchCode}_$dateIso.csv",
                 "text/csv",
                 ExportManager.buildInventoryCsvBytes(rows)
             )
@@ -1989,7 +2110,7 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val json = repository.exportBackupJson()
             val bytes = json.toByteArray(Charsets.UTF_8)
-            val fileName = "NBS_Sales_Inventory_Backup_${Formatters.todayIsoManila()}.json"
+            val fileName = "MY_SALE_REPORT_Backup_${Formatters.todayIsoManila()}.json"
             _pendingFileSave.value = PendingFileSave(fileName, "application/json", bytes)
         }
     }
@@ -1998,13 +2119,13 @@ class SalesViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val json = repository.exportBackupJson()
             val bytes = json.toByteArray(Charsets.UTF_8)
-            val fileName = "NBS_Sales_Inventory_Backup_${Formatters.todayIsoManila()}.json"
+            val fileName = "MY_SALE_REPORT_Backup_${Formatters.todayIsoManila()}.json"
             ExportManager.shareFileBytes(
                 context = context,
                 fileName = fileName,
                 mimeType = "application/json",
                 bytes = bytes,
-                chooserTitle = "Share NBS Backup JSON"
+                chooserTitle = "Share MY SALE REPORT Backup JSON"
             )
         }
     }

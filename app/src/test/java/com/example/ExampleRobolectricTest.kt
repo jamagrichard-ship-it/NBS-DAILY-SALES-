@@ -60,7 +60,7 @@ class ExampleRobolectricTest {
     fun `read app name string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("NBS Daily Sales Monitor", appName)
+        assertEquals("MY SALE REPORT", appName)
     }
 
     @Test
@@ -201,15 +201,16 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `inventory exporters generate exact 4 columns in CSV, XLSX, and PDF`() {
+    fun `inventory exporters generate exact Past Quantity, Qty Actual, and Sold Pcs columns in CSV, XLSX, and PDF`() {
         val rows = listOf(
-            InventoryExportRow("K3511-BK", "Ballpen Black", 50, 38),
-            InventoryExportRow("GBP20034", "Gel Pen Blue", 12, 20)
+            InventoryExportRow("K3511-BK", "Ballpen Black", pastInventory = 50, newInventory = 38, soldPcs = 12),
+            InventoryExportRow("GBP20034", "Gel Pen Blue", pastInventory = 12, newInventory = 20, soldPcs = 0)
         )
 
         val csv = ExportManager.buildInventoryCsvBytes(rows).toString(Charsets.UTF_8)
-        assertTrue(csv.startsWith("ITEM CODE,ITEM DESCRIPTION,PAST INVENTORY,NEW INVENTORY"))
-        assertTrue(csv.contains("\"K3511-BK\",\"Ballpen Black\",50,38"))
+        assertTrue(csv.startsWith("ITEM CODE,ITEM DESCRIPTION,PAST QUANTITY,QTY ACTUAL,SOLD PCS"))
+        assertTrue(csv.contains("\"K3511-BK\",\"Ballpen Black\",50,38,12"))
+        assertTrue(csv.contains("\"GBP20034\",\"Gel Pen Blue\",12,20,0"))
         assertTrue(csv.contains("Richard Janiaco Jamag (Promodiser)"))
 
         val xlsxBytes = ExportManager.buildInventoryXlsxBytes(BranchCatalog.branchRobinson, rows)
@@ -224,11 +225,17 @@ class ExampleRobolectricTest {
         val sheetXml = zipEntries["xl/worksheets/sheet1.xml"] ?: ""
         assertTrue(sheetXml.contains("ITEM CODE"))
         assertTrue(sheetXml.contains("ITEM DESCRIPTION"))
-        assertTrue(sheetXml.contains("PAST INVENTORY"))
-        assertTrue(sheetXml.contains("NEW INVENTORY"))
+        assertTrue(sheetXml.contains("PAST QUANTITY"))
+        assertTrue(sheetXml.contains("QTY ACTUAL"))
+        assertTrue(sheetXml.contains("SOLD PCS"))
         assertTrue(sheetXml.contains("K3511-BK"))
         assertTrue(sheetXml.contains("Ballpen Black"))
+        assertTrue(sheetXml.contains("<c r=\"E2\" t=\"n\"><v>12</v></c>"))
         assertTrue(sheetXml.contains("Richard Janiaco Jamag (Promodiser)"))
+
+        val pdfBytes = ExportManager.buildInventoryPdfBytes(BranchCatalog.branchRobinson, "2026-12-10", rows)
+        assertTrue(pdfBytes.size > 500)
+        assertEquals("%PDF", pdfBytes.take(4).toByteArray().toString(Charsets.US_ASCII))
     }
 
     @Test
@@ -509,7 +516,7 @@ class ExampleRobolectricTest {
         assertTrue(saleRes is SaveReportResult.Success)
         assertEquals(-5, repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "ITEM-NEG"))
 
-        // Save EOM Snapshot with systemQty = -5 and actualQty = 0 (variance = +5)
+        // Save EOM Snapshot with pastQty = -5, actualQty = 0, soldPcs = 0
         val eomRes = repository.saveEomInventorySnapshot(
             branchCode = BranchCatalog.BRANCH_ROBINSON_CODE,
             yearMonth = "2026-12",
@@ -519,20 +526,24 @@ class ExampleRobolectricTest {
                     productCode = "ITEM-NEG",
                     itemDescription = "Marker",
                     supplierCategory = SupplierCatalog.ACCUPOINT_SYSTEM_INC,
-                    systemQty = -5,
-                    actualQty = 0
+                    pastQty = -5,
+                    actualQty = 0,
+                    soldPcs = 0
                 )
             )
         )
         assertTrue(eomRes is SaveEomResult.Success)
+        // EOM confirmation rolls Qty Actual (0) forward as the new baseline stock for Branch 2249
+        assertEquals(0, repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "ITEM-NEG"))
+
         val eomExportRows = listOf(
-            EomExportRow("ITEM-NEG", "Marker", SupplierCatalog.ACCUPOINT_SYSTEM_INC, systemQty = -5, actualQty = 0)
+            EomExportRow("ITEM-NEG", "Marker", SupplierCatalog.ACCUPOINT_SYSTEM_INC, pastQty = -5, actualQty = 0, soldPcs = 0)
         )
         val blankoPdf = ExportManager.buildEomBlankoPdfBytes(BranchCatalog.branchRobinson, "2026-12", "2026-12-31", null, eomExportRows)
         val passPdf = ExportManager.buildEomPassInventoryPdfBytes(BranchCatalog.branchRobinson, "2026-12", "2026-12-31", null, eomExportRows)
         assertTrue(blankoPdf.size > 500 && passPdf.size > 500)
 
-        // Delivery DR adds +20 PCS -> lifts negative stock -5 to +15
+        // Delivery DR adds +20 PCS -> lifts stock 0 to 20
         val drRes = repository.saveDeliveryEntry(
             branchCode = BranchCatalog.BRANCH_ROBINSON_CODE,
             rawDrNumber = "DR-2026-88",
@@ -546,9 +557,9 @@ class ExampleRobolectricTest {
         )
         assertTrue(drRes is SaveDeliveryResult.Success)
         val drSuccess = drRes as SaveDeliveryResult.Success
-        assertEquals(-5, drSuccess.previousStock)
-        assertEquals(15, drSuccess.updatedStock)
-        assertEquals(15, repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "ITEM-NEG"))
+        assertEquals(0, drSuccess.previousStock)
+        assertEquals(20, drSuccess.updatedStock)
+        assertEquals(20, repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "ITEM-NEG"))
 
         val drPdf = ExportManager.buildDeliveryLogPdfBytes(
             branchFilter = BranchCatalog.branchRobinson,
@@ -561,11 +572,54 @@ class ExampleRobolectricTest {
         // JSON backup & restore preserves deliveries, EOM records, and custom suppliers
         val backup = repository.exportBackupJson()
         repository.deleteDeliveryRecord(drSuccess.deliveryId)
-        assertEquals(-5, repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "ITEM-NEG"))
+        assertEquals(0, repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "ITEM-NEG"))
 
         val restored = repository.restoreBackupJson(backup)
         assertTrue(restored is com.example.data.repository.RestoreBackupResult.Success)
         assertEquals(1, repository.deliveryRecords.first().size)
         assertEquals(1, repository.eomInventoryRecords.first().size)
+    }
+
+    @Test
+    fun `past quantity qty actual sold pcs rollover and negative actual persist across cycles`() = runTest {
+        // Cycle 1: Past Quantity = 50, Qty Actual = 38 -> Sold Pcs = 12
+        val cycle1 = repository.saveInventoryEntry(
+            editingRecordId = null,
+            branchCode = BranchCatalog.BRANCH_ROBINSON_CODE,
+            rawProductCode = "CYCLE-01",
+            rawDescription = "Correction Tape",
+            rawSupplierCategory = SupplierCatalog.SOHO_CONSOLIDATED_CORP,
+            recordedDate = "2026-12-01",
+            pastInventory = 50,
+            newInventory = 38,
+            soldPcs = 12
+        )
+        assertTrue(cycle1 is SaveInventoryResult.Success)
+        // Qty Actual (38) becomes the next Past Quantity
+        val nextPast1 = repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "CYCLE-01")
+        assertEquals(38, nextPast1)
+
+        // Cycle 2 via Sold Pcs: Past Quantity = 38, Sold Pcs = 42 -> Qty Actual = -4 (negative allowed)
+        val soldDirect = 42
+        val computedActual = nextPast1!! - soldDirect
+        assertEquals(-4, computedActual)
+        val cycle2 = repository.saveInventoryEntry(
+            editingRecordId = null,
+            branchCode = BranchCatalog.BRANCH_ROBINSON_CODE,
+            rawProductCode = "CYCLE-01",
+            rawDescription = "Correction Tape",
+            rawSupplierCategory = SupplierCatalog.SOHO_CONSOLIDATED_CORP,
+            recordedDate = "2026-12-02",
+            pastInventory = nextPast1,
+            newInventory = computedActual,
+            soldPcs = soldDirect
+        )
+        assertTrue(cycle2 is SaveInventoryResult.Success)
+        assertEquals(-4, repository.getLastNewInventoryForBranch(BranchCatalog.BRANCH_ROBINSON_CODE, "CYCLE-01"))
+
+        val latest = repository.inventoryRecords.first().first { it.productCode == "CYCLE-01" }
+        assertEquals(38, latest.pastInventory)
+        assertEquals(-4, latest.newInventory)
+        assertEquals(42, latest.soldPcs)
     }
 }

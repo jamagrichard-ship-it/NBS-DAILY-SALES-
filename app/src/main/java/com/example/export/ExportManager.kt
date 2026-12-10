@@ -190,12 +190,13 @@ object ExportManager {
 
     fun buildInventoryCsvBytes(rows: List<InventoryExportRow>): ByteArray {
         val sb = StringBuilder()
-        sb.appendLine("ITEM CODE,ITEM DESCRIPTION,PAST INVENTORY,NEW INVENTORY")
+        sb.appendLine("ITEM CODE,ITEM DESCRIPTION,PAST QUANTITY,QTY ACTUAL,SOLD PCS")
         for (row in rows) {
             sb.append(csvCell(row.itemCode)).append(',')
             sb.append(csvCell(row.itemDescription)).append(',')
             sb.append(row.pastInventory).append(',')
-            sb.append(row.newInventory).append('\n')
+            sb.append(row.newInventory).append(',')
+            sb.append(row.soldPcs).append('\n')
         }
         sb.append('\n')
         sb.append(csvCell("PREPARED BY")).append(',').append(csvCell(Formatters.PROMODISER_DISPLAY_NAME)).append('\n')

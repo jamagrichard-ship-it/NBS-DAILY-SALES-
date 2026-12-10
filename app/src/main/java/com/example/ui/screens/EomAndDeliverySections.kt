@@ -102,7 +102,8 @@ data class EomCallbacks(
     val onSelectDate: (String) -> Unit,
     val onSelectSupplierFilter: (String?) -> Unit,
     val onActualCountChanged: (String, String) -> Unit,
-    val onPrefillFromSystem: () -> Unit,
+    val onSoldPcsChanged: (String, String) -> Unit,
+    val onPrefillFromPast: () -> Unit,
     val onExportBlankoPdf: (shareDirectly: Boolean) -> Unit,
     val onSaveAndExportPassPdf: (shareDirectly: Boolean, alsoExportPdf: Boolean) -> Unit
 )
@@ -406,7 +407,7 @@ fun LazyListScope.eomSectionItems(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = callbacks.onPrefillFromSystem,
+                        onClick = callbacks.onPrefillFromPast,
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp),
@@ -420,7 +421,7 @@ fun LazyListScope.eomSectionItems(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Pre-fill System Qty", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
+                        Text("Copy Past Qty", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -460,13 +461,18 @@ fun LazyListScope.eomSectionItems(
             items = uiState.eomDisplayRows,
             key = { "eom_${eom.selectedBranchCode}_${it.productCode}" }
         ) { row ->
-            val currentInput = eom.actualCountsByCode[row.productCode]
+            val currentActual = eom.actualCountsByCode[row.productCode]
                 ?: row.savedActualQty?.toString()
+                ?: ""
+            val currentSold = eom.soldPcsByCode[row.productCode]
+                ?: row.savedSoldPcs?.toString()
                 ?: ""
             EomCountRowCard(
                 row = row,
-                actualInput = currentInput,
-                onActualChanged = { callbacks.onActualCountChanged(row.productCode, it) }
+                actualInput = currentActual,
+                soldInput = currentSold,
+                onActualChanged = { callbacks.onActualCountChanged(row.productCode, it) },
+                onSoldChanged = { callbacks.onSoldPcsChanged(row.productCode, it) }
             )
         }
     }
@@ -476,12 +482,14 @@ fun LazyListScope.eomSectionItems(
 private fun EomCountRowCard(
     row: EomDisplayRow,
     actualInput: String,
-    onActualChanged: (String) -> Unit
+    soldInput: String,
+    onActualChanged: (String) -> Unit,
+    onSoldChanged: (String) -> Unit
 ) {
     val parsedActual = actualInput.trim().toIntOrNull()
-    val effectiveActual = parsedActual ?: row.savedActualQty ?: row.systemQty
-    val variance = effectiveActual - row.systemQty
-    val varianceLabel = if (variance > 0) "+$variance" else variance.toString()
+    val parsedSold = soldInput.trim().toIntOrNull()
+    val effectiveActual = parsedActual ?: parsedSold?.let { row.pastQty - it } ?: row.savedActualQty ?: row.pastQty
+    val effectiveSold = parsedSold ?: maxOf(0, row.pastQty - effectiveActual)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -526,63 +534,93 @@ private fun EomCountRowCard(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "System: ${row.systemQty}",
+                        text = "Past Qty: ${row.pastQty}",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
-                        color = if (row.systemQty < 0) NegativeCoral else TextPrimary
+                        color = if (row.pastQty < 0) NegativeCoral else TextPrimary
                     )
                     Text(
-                        text = "Var: $varianceLabel",
+                        text = "Sold: $effectiveSold pcs",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 12.sp,
                         color = when {
-                            variance < 0 -> NegativeCoral
-                            variance > 0 -> PositiveGreen
+                            effectiveActual < 0 -> NegativeCoral
+                            effectiveSold > 0 -> CardPink
                             else -> TextMuted
                         }
                     )
                 }
             }
 
-            OutlinedTextField(
-                value = actualInput,
-                onValueChange = onActualChanged,
-                label = { Text("Actual Counted Qty (defaults to ${row.systemQty})") },
-                singleLine = true,
-                trailingIcon = {
-                    TextButton(
-                        onClick = {
-                            val toggled = if (actualInput.startsWith("-")) {
-                                actualInput.removePrefix("-")
-                            } else if (actualInput.isEmpty()) {
-                                "-"
-                            } else {
-                                "-$actualInput"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = actualInput,
+                    onValueChange = onActualChanged,
+                    label = { Text("Qty Actual") },
+                    placeholder = { Text("${row.pastQty}", color = TextMuted) },
+                    singleLine = true,
+                    trailingIcon = {
+                        TextButton(
+                            onClick = {
+                                val toggled = if (actualInput.startsWith("-")) {
+                                    actualInput.removePrefix("-")
+                                } else if (actualInput.isEmpty()) {
+                                    "-"
+                                } else {
+                                    "-$actualInput"
+                                }
+                                onActualChanged(toggled)
                             }
-                            onActualChanged(toggled)
+                        ) {
+                            Text("±", fontWeight = FontWeight.Bold, color = CardYellow)
                         }
-                    ) {
-                        Text("±", fontWeight = FontWeight.Bold, color = CardYellow)
-                    }
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Next
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = CardMint,
-                    unfocusedBorderColor = NavyBorder,
-                    focusedLabelColor = CardMint,
-                    unfocusedLabelColor = TextSecondary,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("eom_actual_${row.productCode}")
-            )
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CardMint,
+                        unfocusedBorderColor = NavyBorder,
+                        focusedLabelColor = CardMint,
+                        unfocusedLabelColor = TextSecondary,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("eom_actual_${row.productCode}")
+                )
+
+                OutlinedTextField(
+                    value = soldInput,
+                    onValueChange = onSoldChanged,
+                    label = { Text("Sold Pcs") },
+                    placeholder = { Text("0", color = TextMuted) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CardPink,
+                        unfocusedBorderColor = NavyBorder,
+                        focusedLabelColor = CardPink,
+                        unfocusedLabelColor = TextSecondary,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("eom_sold_${row.productCode}")
+                )
+            }
         }
     }
 }

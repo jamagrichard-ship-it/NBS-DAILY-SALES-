@@ -9,6 +9,7 @@ data class InventoryExportRow(
     val itemDescription: String,
     val pastInventory: Int,
     val newInventory: Int,
+    val soldPcs: Int = maxOf(0, pastInventory - newInventory),
     val supplierCategory: String = ""
 )
 
@@ -127,15 +128,17 @@ object XlsxExporter {
         sb.appendLine("""    <col min="1" max="1" width="20" customWidth="1"/>""")
         sb.appendLine("""    <col min="2" max="2" width="36" customWidth="1"/>""")
         sb.appendLine("""    <col min="3" max="3" width="18" customWidth="1"/>""")
-        sb.appendLine("""    <col min="4" max="4" width="18" customWidth="1"/>""")
+        sb.appendLine("""    <col min="4" max="4" width="16" customWidth="1"/>""")
+        sb.appendLine("""    <col min="5" max="5" width="14" customWidth="1"/>""")
         sb.appendLine("""  </cols>""")
         sb.appendLine("""  <sheetData>""")
 
         sb.appendLine("""    <row r="1">""")
         sb.appendLine("""      <c r="A1" t="inlineStr" s="1"><is><t>ITEM CODE</t></is></c>""")
         sb.appendLine("""      <c r="B1" t="inlineStr" s="1"><is><t>ITEM DESCRIPTION</t></is></c>""")
-        sb.appendLine("""      <c r="C1" t="inlineStr" s="1"><is><t>PAST INVENTORY</t></is></c>""")
-        sb.appendLine("""      <c r="D1" t="inlineStr" s="1"><is><t>NEW INVENTORY</t></is></c>""")
+        sb.appendLine("""      <c r="C1" t="inlineStr" s="1"><is><t>PAST QUANTITY</t></is></c>""")
+        sb.appendLine("""      <c r="D1" t="inlineStr" s="1"><is><t>QTY ACTUAL</t></is></c>""")
+        sb.appendLine("""      <c r="E1" t="inlineStr" s="1"><is><t>SOLD PCS</t></is></c>""")
         sb.appendLine("""    </row>""")
 
         rows.forEachIndexed { index, row ->
@@ -145,6 +148,7 @@ object XlsxExporter {
             sb.appendLine("""      <c r="B$r" t="inlineStr"><is><t>${escapeXml(row.itemDescription)}</t></is></c>""")
             sb.appendLine("""      <c r="C$r" t="n"><v>${row.pastInventory}</v></c>""")
             sb.appendLine("""      <c r="D$r" t="n"><v>${row.newInventory}</v></c>""")
+            sb.appendLine("""      <c r="E$r" t="n"><v>${row.soldPcs}</v></c>""")
             sb.appendLine("""    </row>""")
         }
 

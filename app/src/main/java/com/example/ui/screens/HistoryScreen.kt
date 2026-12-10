@@ -644,10 +644,15 @@ private fun InventoryHistoryCard(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "New: ${record.newInventory}",
+                        text = "Actual: ${record.newInventory}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = accent
+                        color = if (record.newInventory < 0) NegativeCoral else accent
+                    )
+                    Text(
+                        text = "• Sold: ${record.soldPcs} pcs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CardPink
                     )
                 }
             }

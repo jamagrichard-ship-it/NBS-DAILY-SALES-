@@ -29,12 +29,10 @@ data class EomExportRow(
     val itemCode: String,
     val itemDescription: String,
     val supplierCategory: String,
-    val systemQty: Int,
-    val actualQty: Int? = null
-) {
-    val varianceQty: Int
-        get() = (actualQty ?: 0) - systemQty
-}
+    val pastQty: Int,
+    val actualQty: Int? = null,
+    val soldPcs: Int = maxOf(0, pastQty - (actualQty ?: pastQty))
+)
 
 object SalesPdfExporter {
 
@@ -135,7 +133,7 @@ object SalesPdfExporter {
             val stream = buildString {
                 appendLine("0.094 0.106 0.157 rg")
                 appendLine("0 742 595 100 re f")
-                appendLine("BT /F2 15 Tf 1 1 1 rg 36 802 Td (${sanitize("NBS DAILY SALES MONITOR - $title")}) Tj ET")
+                appendLine("BT /F2 15 Tf 1 1 1 rg 36 802 Td (${sanitize("MY SALE REPORT - $title")}) Tj ET")
                 appendLine("BT /F1 9 Tf 0.85 0.88 0.94 rg 36 782 Td (${sanitize(subtitle)}) Tj ET")
                 appendLine("BT /F1 8.5 Tf 0.85 0.88 0.94 rg 36 764 Td (${sanitize("Prepared by: ${Formatters.PROMODISER_DISPLAY_NAME}")}) Tj ET")
                 var yPos = 716
@@ -271,7 +269,7 @@ object SalesPdfExporter {
         canvas.drawRect(0f, headerHeight - 4f, PAGE_WIDTH.toFloat(), headerHeight, accentPaint)
 
         if (pageNumber == 1) {
-            canvas.drawText("NBS DAILY SALES MONITOR", MARGIN, 32f, titleWhitePaint)
+            canvas.drawText("MY SALE REPORT", MARGIN, 32f, titleWhitePaint)
 
             val pillWidth = badgeDarkPaint.measureText(reportType) + 18f
             val pillLeft = (PAGE_WIDTH - MARGIN - pillWidth).coerceAtLeast(MARGIN + 220f)
@@ -293,7 +291,7 @@ object SalesPdfExporter {
             )
             return headerHeight + 18f
         } else {
-            canvas.drawText("NBS DAILY SALES MONITOR — $reportType (CONT.)", MARGIN, 30f, titleWhitePaint.apply { textSize = 13.5f })
+            canvas.drawText("MY SALE REPORT — $reportType (CONT.)", MARGIN, 30f, titleWhitePaint.apply { textSize = 13.5f })
             titleWhitePaint.textSize = 17.5f
             canvas.drawText("$branchLine  •  $periodLine", MARGIN, 50f, subtitleLightPaint)
             return headerHeight + 14f
@@ -852,7 +850,7 @@ object SalesPdfExporter {
             title = "CURRENT INVENTORY",
             subtitle = "$branchLine | $periodLine",
             fallbackLines = {
-                rows.map { r -> "${r.itemCode} | ${r.itemDescription.ifBlank { "-" }} | Past: ${r.pastInventory} | New: ${r.newInventory}" }
+                rows.map { r -> "${r.itemCode} | ${r.itemDescription.ifBlank { "-" }} | Past Qty: ${r.pastInventory} | Qty Actual: ${r.newInventory} | Sold Pcs: ${r.soldPcs}" }
             }
         ) { document ->
         val cursor = PdfCursor(document) { c, pageNum ->
@@ -870,21 +868,21 @@ object SalesPdfExporter {
             val top = cursor.y
             c.drawRoundRect(MARGIN, top - 13f, PAGE_WIDTH - MARGIN, top + 10f, 5f, 5f, cardBgPaint)
             c.drawText("ITEM CODE", MARGIN + 6f, top, labelPaint)
-            c.drawText("ITEM DESCRIPTION", MARGIN + 115f, top, labelPaint)
-            c.drawText("SUPPLIER", MARGIN + 290f, top, labelPaint)
-            c.drawText("PAST", MARGIN + 448f, top, rightLabelPaint)
-            c.drawText("NEW STOCK", PAGE_WIDTH - MARGIN - 6f, top, rightLabelPaint)
+            c.drawText("ITEM DESCRIPTION", MARGIN + 105f, top, labelPaint)
+            c.drawText("SUPPLIER", MARGIN + 250f, top, labelPaint)
+            c.drawText("PAST QTY", MARGIN + 402f, top, rightLabelPaint)
+            c.drawText("QTY ACTUAL", MARGIN + 468f, top, rightLabelPaint)
+            c.drawText("SOLD PCS", PAGE_WIDTH - MARGIN - 6f, top, rightLabelPaint)
             return top + 20f
         }
 
-        val negCount = rows.count { it.newInventory < 0 }
         cursor.y = drawKpiRow(
             cursor.canvas,
             cursor.y,
             listOf(
                 "TOTAL SKUS" to "${rows.size}",
-                "TOTAL ON-HAND UNITS" to "${rows.sumOf { it.newInventory }} PCS",
-                "NEGATIVE STOCK SKUS" to "$negCount"
+                "TOTAL QTY ACTUAL" to "${rows.sumOf { it.newInventory }} PCS",
+                "TOTAL SOLD PCS" to "${rows.sumOf { it.soldPcs }} PCS"
             )
         )
         cursor.y = drawInvHeader(cursor.canvas)
@@ -893,9 +891,9 @@ object SalesPdfExporter {
             cursor.canvas.drawText("No inventory items recorded for this branch.", MARGIN + 6f, cursor.y, bodyMutedPaint)
         } else {
             rows.forEachIndexed { idx, row ->
-                val codeLines = wrapLines(row.itemCode, bodyBoldPaint, 102f, 2)
-                val descLines = wrapLines(row.itemDescription.ifBlank { "—" }, bodyPaint, 165f, 2)
-                val supLines = wrapLines(SupplierCatalog.shortLabel(row.supplierCategory), bodyMutedPaint, 105f, 2)
+                val codeLines = wrapLines(row.itemCode, bodyBoldPaint, 94f, 2)
+                val descLines = wrapLines(row.itemDescription.ifBlank { "—" }, bodyPaint, 138f, 2)
+                val supLines = wrapLines(SupplierCatalog.shortLabel(row.supplierCategory), bodyMutedPaint, 95f, 2)
                 val rowHeight = maxOf(codeLines.size, descLines.size, supLines.size) * 12f + 10f
 
                 cursor.ensureSpace(rowHeight + 4f) { drawInvHeader(it) }
@@ -904,15 +902,16 @@ object SalesPdfExporter {
                     c.drawRect(MARGIN, cursor.y - 11f, PAGE_WIDTH - MARGIN, cursor.y + rowHeight - 12f, zebraBgPaint)
                 }
                 codeLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 6f, cursor.y + i * 12f, bodyBoldPaint) }
-                descLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 115f, cursor.y + i * 12f, bodyPaint) }
-                supLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 290f, cursor.y + i * 12f, bodyMutedPaint) }
-                c.drawText(row.pastInventory.toString(), MARGIN + 448f, cursor.y, rightBodyPaint)
-                val newPaint = if (row.newInventory < 0) {
+                descLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 105f, cursor.y + i * 12f, bodyPaint) }
+                supLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 250f, cursor.y + i * 12f, bodyMutedPaint) }
+                c.drawText(row.pastInventory.toString(), MARGIN + 402f, cursor.y, rightBodyPaint)
+                val actualPaint = if (row.newInventory < 0) {
                     Paint(negativeBoldPaint).apply { textAlign = Paint.Align.RIGHT }
                 } else {
                     rightBodyBoldPaint
                 }
-                c.drawText(row.newInventory.toString(), PAGE_WIDTH - MARGIN - 6f, cursor.y, newPaint)
+                c.drawText(row.newInventory.toString(), MARGIN + 468f, cursor.y, actualPaint)
+                c.drawText(row.soldPcs.toString(), PAGE_WIDTH - MARGIN - 6f, cursor.y, rightBodyPaint)
 
                 cursor.y += rowHeight - 6f
                 c.drawLine(MARGIN, cursor.y, PAGE_WIDTH - MARGIN, cursor.y, dividerPaint)
@@ -942,7 +941,7 @@ object SalesPdfExporter {
             subtitle = "$branchLine | $periodLine",
             fallbackLines = {
                 rows.mapIndexed { idx, r ->
-                    "${idx + 1}. ${r.itemCode} | ${r.itemDescription.ifBlank { "-" }} | ${SupplierCatalog.shortLabel(r.supplierCategory)} | Count: [     ]"
+                    "${idx + 1}. ${r.itemCode} | ${r.itemDescription.ifBlank { "-" }} | ${SupplierCatalog.shortLabel(r.supplierCategory)} | Past: ${r.pastQty} | Qty Actual: [     ] | Sold: [     ]"
                 }
             }
         ) { document ->
@@ -961,11 +960,12 @@ object SalesPdfExporter {
             val top = cursor.y
             c.drawRoundRect(MARGIN, top - 13f, PAGE_WIDTH - MARGIN, top + 10f, 5f, 5f, cardBgPaint)
             c.drawText("#", MARGIN + 6f, top, labelPaint)
-            c.drawText("ITEM CODE", MARGIN + 28f, top, labelPaint)
-            c.drawText("ITEM DESCRIPTION", MARGIN + 132f, top, labelPaint)
-            c.drawText("SUPPLIER", MARGIN + 286f, top, labelPaint)
-            c.drawText("PHYSICAL COUNT", MARGIN + 392f, top, labelPaint)
-            c.drawText("REMARKS", PAGE_WIDTH - MARGIN - 6f, top, rightLabelPaint)
+            c.drawText("ITEM CODE", MARGIN + 24f, top, labelPaint)
+            c.drawText("ITEM DESCRIPTION", MARGIN + 118f, top, labelPaint)
+            c.drawText("SUPPLIER", MARGIN + 258f, top, labelPaint)
+            c.drawText("PAST QTY", MARGIN + 382f, top, rightLabelPaint)
+            c.drawText("QTY ACTUAL", MARGIN + 392f, top, labelPaint)
+            c.drawText("SOLD PCS", PAGE_WIDTH - MARGIN - 6f, top, rightLabelPaint)
             return top + 20f
         }
 
@@ -976,9 +976,9 @@ object SalesPdfExporter {
             cursor.y += 28f
         } else {
             rows.forEachIndexed { idx, row ->
-                val codeLines = wrapLines(row.itemCode, bodyBoldPaint, 98f, 2)
-                val descLines = wrapLines(row.itemDescription.ifBlank { "—" }, bodyPaint, 146f, 2)
-                val supLines = wrapLines(SupplierCatalog.shortLabel(row.supplierCategory), bodyMutedPaint, 96f, 2)
+                val codeLines = wrapLines(row.itemCode, bodyBoldPaint, 88f, 2)
+                val descLines = wrapLines(row.itemDescription.ifBlank { "—" }, bodyPaint, 132f, 2)
+                val supLines = wrapLines(SupplierCatalog.shortLabel(row.supplierCategory), bodyMutedPaint, 82f, 2)
                 val rowHeight = maxOf(codeLines.size, descLines.size, supLines.size) * 12f + 14f
 
                 cursor.ensureSpace(rowHeight + 4f) { drawBlankoHeader(it) }
@@ -987,13 +987,14 @@ object SalesPdfExporter {
                     c.drawRect(MARGIN, cursor.y - 11f, PAGE_WIDTH - MARGIN, cursor.y + rowHeight - 12f, zebraBgPaint)
                 }
                 c.drawText("${idx + 1}", MARGIN + 6f, cursor.y, bodyMutedPaint)
-                codeLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 28f, cursor.y + i * 12f, bodyBoldPaint) }
-                descLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 132f, cursor.y + i * 12f, bodyPaint) }
-                supLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 286f, cursor.y + i * 12f, bodyMutedPaint) }
+                codeLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 24f, cursor.y + i * 12f, bodyBoldPaint) }
+                descLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 118f, cursor.y + i * 12f, bodyPaint) }
+                supLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 258f, cursor.y + i * 12f, bodyMutedPaint) }
+                c.drawText(row.pastQty.toString(), MARGIN + 382f, cursor.y, rightBodyPaint)
 
-                // Blank write-in box for physical count + blank remarks line
-                c.drawRoundRect(MARGIN + 392f, cursor.y - 10f, MARGIN + 458f, cursor.y + 8f, 3f, 3f, boxBorderPaint)
-                c.drawLine(MARGIN + 466f, cursor.y + 6f, PAGE_WIDTH - MARGIN - 6f, cursor.y + 6f, boxBorderPaint)
+                // Blank write-in boxes for Qty Actual and Sold Pcs
+                c.drawRoundRect(MARGIN + 392f, cursor.y - 10f, MARGIN + 452f, cursor.y + 8f, 3f, 3f, boxBorderPaint)
+                c.drawRoundRect(MARGIN + 462f, cursor.y - 10f, PAGE_WIDTH - MARGIN - 6f, cursor.y + 8f, 3f, 3f, boxBorderPaint)
 
                 cursor.y += rowHeight - 6f
                 c.drawLine(MARGIN, cursor.y, PAGE_WIDTH - MARGIN, cursor.y, dividerPaint)
@@ -1010,7 +1011,7 @@ object SalesPdfExporter {
     }
 
     /**
-     * End-of-Month Report 2: PASS INVENTORY QTY (Expected/System Qty, Actual Counted Qty, Variance).
+     * End-of-Month Report 2: PASS INVENTORY QTY (Past Qty, Qty Actual, Sold Pcs).
      */
     fun buildEomPassInventoryPdfBytes(
         branch: BranchEntity,
@@ -1027,9 +1028,8 @@ object SalesPdfExporter {
             subtitle = "$branchLine | $periodLine",
             fallbackLines = {
                 rows.map { r ->
-                    val actual = r.actualQty ?: 0
-                    val variance = actual - r.systemQty
-                    "${r.itemCode} | ${SupplierCatalog.shortLabel(r.supplierCategory)} | System: ${r.systemQty} | Actual: $actual | Var: $variance"
+                    val actual = r.actualQty ?: r.pastQty
+                    "${r.itemCode} | ${SupplierCatalog.shortLabel(r.supplierCategory)} | Past Qty: ${r.pastQty} | Qty Actual: $actual | Sold Pcs: ${r.soldPcs}"
                 }
             }
         ) { document ->
@@ -1044,19 +1044,18 @@ object SalesPdfExporter {
             )
         }
 
-        val totalSystem = rows.sumOf { it.systemQty }
-        val totalActual = rows.sumOf { it.actualQty ?: 0 }
-        val totalVariance = totalActual - totalSystem
-        val varianceText = if (totalVariance > 0) "+$totalVariance" else totalVariance.toString()
+        val totalPast = rows.sumOf { it.pastQty }
+        val totalActual = rows.sumOf { it.actualQty ?: it.pastQty }
+        val totalSold = rows.sumOf { it.soldPcs }
 
         cursor.y = drawKpiRow(
             cursor.canvas,
             cursor.y,
             listOf(
                 "COUNTED SKUS" to "${rows.size}",
-                "SYSTEM / EXPECTED" to "$totalSystem PCS",
-                "ACTUAL COUNTED" to "$totalActual PCS",
-                "NET VARIANCE" to "$varianceText PCS"
+                "TOTAL PAST QTY" to "$totalPast PCS",
+                "TOTAL QTY ACTUAL" to "$totalActual PCS",
+                "TOTAL SOLD PCS" to "$totalSold PCS"
             )
         )
 
@@ -1066,9 +1065,9 @@ object SalesPdfExporter {
             c.drawText("ITEM CODE", MARGIN + 6f, top, labelPaint)
             c.drawText("DESCRIPTION", MARGIN + 105f, top, labelPaint)
             c.drawText("SUPPLIER", MARGIN + 245f, top, labelPaint)
-            c.drawText("SYSTEM", MARGIN + 390f, top, rightLabelPaint)
-            c.drawText("ACTUAL", MARGIN + 455f, top, rightLabelPaint)
-            c.drawText("VARIANCE", PAGE_WIDTH - MARGIN - 6f, top, rightLabelPaint)
+            c.drawText("PAST QTY", MARGIN + 392f, top, rightLabelPaint)
+            c.drawText("QTY ACTUAL", MARGIN + 462f, top, rightLabelPaint)
+            c.drawText("SOLD PCS", PAGE_WIDTH - MARGIN - 6f, top, rightLabelPaint)
             return top + 20f
         }
 
@@ -1093,24 +1092,27 @@ object SalesPdfExporter {
                 descLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 105f, cursor.y + i * 12f, bodyPaint) }
                 supLines.forEachIndexed { i, line -> c.drawText(line, MARGIN + 245f, cursor.y + i * 12f, bodyMutedPaint) }
 
-                val sysPaint = if (row.systemQty < 0) {
+                val pastPaint = if (row.pastQty < 0) {
                     Paint(negativeBoldPaint).apply { textAlign = Paint.Align.RIGHT }
                 } else {
                     rightBodyPaint
                 }
-                c.drawText(row.systemQty.toString(), MARGIN + 390f, cursor.y, sysPaint)
+                c.drawText(row.pastQty.toString(), MARGIN + 392f, cursor.y, pastPaint)
 
-                val actualVal = row.actualQty ?: 0
-                c.drawText(actualVal.toString(), MARGIN + 455f, cursor.y, rightBodyBoldPaint)
-
-                val variance = actualVal - row.systemQty
-                val varStr = if (variance > 0) "+$variance" else variance.toString()
-                val varPaint = when {
-                    variance < 0 -> Paint(negativeBoldPaint).apply { textAlign = Paint.Align.RIGHT }
-                    variance > 0 -> Paint(positiveBoldPaint).apply { textAlign = Paint.Align.RIGHT }
-                    else -> rightBodyPaint
+                val actualVal = row.actualQty ?: row.pastQty
+                val actualPaint = if (actualVal < 0) {
+                    Paint(negativeBoldPaint).apply { textAlign = Paint.Align.RIGHT }
+                } else {
+                    rightBodyBoldPaint
                 }
-                c.drawText(varStr, PAGE_WIDTH - MARGIN - 6f, cursor.y, varPaint)
+                c.drawText(actualVal.toString(), MARGIN + 462f, cursor.y, actualPaint)
+
+                val soldPaint = if (row.soldPcs > 0) {
+                    Paint(positiveBoldPaint).apply { textAlign = Paint.Align.RIGHT }
+                } else {
+                    rightBodyPaint
+                }
+                c.drawText(row.soldPcs.toString(), PAGE_WIDTH - MARGIN - 6f, cursor.y, soldPaint)
 
                 cursor.y += rowHeight - 6f
                 c.drawLine(MARGIN, cursor.y, PAGE_WIDTH - MARGIN, cursor.y, dividerPaint)

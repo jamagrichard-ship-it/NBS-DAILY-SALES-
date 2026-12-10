@@ -20,6 +20,7 @@ data class InventoryRecordEntity(
     val recordedDate: String,
     val pastInventory: Int,
     val newInventory: Int,
+    val soldPcs: Int = 0,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )

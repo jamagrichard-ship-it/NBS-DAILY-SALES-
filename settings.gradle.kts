@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "NBS Smart AI Inventory Scanner"
+rootProject.name = "MY SALE REPORT"
 
 include(":app")

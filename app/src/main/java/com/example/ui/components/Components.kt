@@ -888,7 +888,7 @@ fun DeleteInventoryConfirmDialog(
         },
         text = {
             Text(
-                "Delete inventory entry for ${record.productCode} on ${Formatters.formatDisplayDate(record.recordedDate)} (${branch.code} ${branch.shortName}: Past ${record.pastInventory} -> New ${record.newInventory})?"
+                "Delete inventory entry for ${record.productCode} on ${Formatters.formatDisplayDate(record.recordedDate)} (${branch.code} ${branch.shortName}: Past ${record.pastInventory} -> Actual ${record.newInventory}, Sold ${record.soldPcs} pcs)?"
             )
         },
         confirmButton = {

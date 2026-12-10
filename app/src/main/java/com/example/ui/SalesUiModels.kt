@@ -57,6 +57,7 @@ data class InventoryDraftState(
     val categoryTouched: Boolean = false,
     val pastInventoryInput: String = "0",
     val newInventoryInput: String = "",
+    val soldPcsInput: String = "",
     val recognizedProduct: ProductMasterEntity? = null,
     val autoRetrievedPastInventory: Int? = null,
     val validationError: String? = null,
@@ -71,7 +72,8 @@ data class InventoryTableRow(
     val itemDescription: String,
     val supplierCategory: String = "",
     val pastInventory: Int,
-    val newInventory: Int
+    val newInventory: Int,
+    val soldPcs: Int = maxOf(0, pastInventory - newInventory)
 )
 
 data class EomDraftState(
@@ -80,6 +82,7 @@ data class EomDraftState(
     val eomDateIso: String = Formatters.todayIsoManila(),
     val supplierFilter: String? = null,
     val actualCountsByCode: Map<String, String> = emptyMap(),
+    val soldPcsByCode: Map<String, String> = emptyMap(),
     val isSaving: Boolean = false
 )
 
@@ -87,8 +90,9 @@ data class EomDisplayRow(
     val productCode: String,
     val itemDescription: String,
     val supplierCategory: String,
-    val systemQty: Int,
-    val savedActualQty: Int?
+    val pastQty: Int,
+    val savedActualQty: Int?,
+    val savedSoldPcs: Int? = null
 )
 
 data class DeliveryDraftState(
@@ -172,6 +176,7 @@ data class MainUiState(
     val inventorySearchQuery: String = "",
     val inventoryCategoryFilter: String? = null,
     val activeBranchInventoryTable: List<InventoryTableRow> = emptyList(),
+    val latestStockByBranchAndCode: Map<Pair<String, String>, Int> = emptyMap(),
     val allInventoryRecordsResolved: List<InventoryRecordEntity> = emptyList(),
     val inventoryHistoryFilter: InventoryHistoryFilterState = InventoryHistoryFilterState(),
     val filteredInventoryHistory: List<InventoryRecordEntity> = emptyList(),

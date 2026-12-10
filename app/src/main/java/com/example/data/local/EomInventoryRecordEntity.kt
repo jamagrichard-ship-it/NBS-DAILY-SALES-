@@ -20,9 +20,11 @@ data class EomInventoryRecordEntity(
     val productCode: String,
     val itemDescription: String = "",
     val supplierCategory: String = "",
-    val systemQty: Int,
+    val systemQty: Int = 0,
     val actualQty: Int,
-    val varianceQty: Int,
+    val varianceQty: Int = 0,
+    val pastQty: Int = 0,
+    val soldPcs: Int = 0,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )

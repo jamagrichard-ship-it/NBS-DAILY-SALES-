@@ -110,6 +110,7 @@ fun InventoryScreen(
     onAddSupplierClick: () -> Unit,
     onPastInventoryChanged: (String) -> Unit,
     onNewInventoryChanged: (String) -> Unit,
+    onSoldPcsChanged: (String) -> Unit,
     onSaveInventoryEntry: () -> Unit,
     onCancelEdit: () -> Unit,
     onSearchChanged: (String) -> Unit,
@@ -521,13 +522,13 @@ fun InventoryScreen(
                         OutlinedTextField(
                             value = draft.pastInventoryInput,
                             onValueChange = onPastInventoryChanged,
-                            label = { Text("Past Inv") },
+                            label = { Text("Past Quantity") },
                             supportingText = {
                                 Text(
                                     text = if (draft.autoRetrievedPastInventory != null) {
-                                        "Auto from last count"
+                                        "From last Qty Actual"
                                     } else {
-                                        "Previous qty (±)"
+                                        "Baseline qty (±)"
                                     },
                                     color = if (draft.autoRetrievedPastInventory != null) PositiveGreen else TextMuted,
                                     fontSize = 10.sp
@@ -564,10 +565,10 @@ fun InventoryScreen(
                         OutlinedTextField(
                             value = draft.newInventoryInput,
                             onValueChange = onNewInventoryChanged,
-                            label = { Text("New Inv") },
+                            label = { Text("Qty Actual") },
                             supportingText = {
                                 Text(
-                                    text = "Current count (±)",
+                                    text = "Actual count (±)",
                                     color = TextMuted,
                                     fontSize = 10.sp
                                 )
@@ -591,7 +592,7 @@ fun InventoryScreen(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
+                                imeAction = ImeAction.Next
                             ),
                             colors = fieldColors,
                             shape = RoundedCornerShape(14.dp),
@@ -601,6 +602,29 @@ fun InventoryScreen(
                                 .testTag("inventory_new_input")
                         )
                     }
+
+                    OutlinedTextField(
+                        value = draft.soldPcsInput,
+                        onValueChange = onSoldPcsChanged,
+                        label = { Text("Sold Pcs (auto: Past − Actual, or enter directly)") },
+                        supportingText = {
+                            Text(
+                                text = "After saving, Qty Actual becomes the next Past Quantity",
+                                color = PositiveGreen,
+                                fontSize = 11.sp
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("inventory_sold_input")
+                    )
 
                     if (draft.validationError != null) {
                         Text(
@@ -808,7 +832,7 @@ fun InventoryScreen(
             }
         }
 
-        // Inventory Table Header: | ITEM CODE | ITEM DESCRIPTION | PAST INVENTORY | NEW INVENTORY |
+        // Inventory Table Header: | ITEM CODE | DESCRIPTION | PAST | ACTUAL | SOLD |
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -825,29 +849,37 @@ fun InventoryScreen(
                         text = "ITEM CODE",
                         style = MaterialTheme.typography.labelSmall,
                         color = branchAccent,
+                        modifier = Modifier.weight(1.0f)
+                    )
+                    Text(
+                        text = "DESCRIPTION",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
                         modifier = Modifier.weight(1.1f)
                     )
                     Text(
-                        text = "ITEM DESCRIPTION",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        modifier = Modifier.weight(1.3f)
-                    )
-                    Text(
-                        text = "PAST INVENTORY",
+                        text = "PAST",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         textAlign = TextAlign.End,
-                        maxLines = 2,
-                        modifier = Modifier.weight(0.75f)
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.55f)
                     )
                     Text(
-                        text = "NEW INVENTORY",
+                        text = "ACTUAL",
                         style = MaterialTheme.typography.labelSmall,
                         color = branchAccent,
                         textAlign = TextAlign.End,
-                        maxLines = 2,
-                        modifier = Modifier.weight(0.75f)
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.6f)
+                    )
+                    Text(
+                        text = "SOLD",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CardPink,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.55f)
                     )
                 }
             }
@@ -858,7 +890,7 @@ fun InventoryScreen(
                 EmptyStateCard(
                     icon = Icons.Outlined.Inventory2,
                     title = "No Items in Branch ${draft.selectedBranchCode} Sheet",
-                    subtitle = "Tap SCAN BARCODE or enter an Item Code and New Inventory above. Only items you scan or enter appear here."
+                    subtitle = "Tap SCAN BARCODE or enter an Item Code and Qty Actual / Sold Pcs above. Only items you scan or enter appear here."
                 )
             }
         } else {
@@ -884,7 +916,7 @@ fun InventoryScreen(
                                 color = TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1.1f)
+                                modifier = Modifier.weight(1.0f)
                             )
                             Text(
                                 text = row.itemDescription.ifBlank { "—" },
@@ -893,25 +925,34 @@ fun InventoryScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
-                                    .weight(1.3f)
+                                    .weight(1.1f)
                                     .padding(horizontal = 4.dp)
                             )
                             Text(
                                 text = row.pastInventory.toString(),
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 color = TextMuted,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.weight(0.75f)
+                                modifier = Modifier.weight(0.55f)
                             )
                             Text(
                                 text = row.newInventory.toString(),
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 color = if (row.newInventory < 0) NegativeCoral else branchAccent,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.weight(0.75f)
+                                modifier = Modifier.weight(0.6f)
+                            )
+                            Text(
+                                text = row.soldPcs.toString(),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (row.soldPcs > 0) CardPink else TextMuted,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(0.55f)
                             )
                         }
 

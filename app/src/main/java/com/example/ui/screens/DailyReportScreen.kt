@@ -682,6 +682,34 @@ fun DailyReportScreen(
                         }
                     }
 
+                    val branchStock = if (trimmedCode.isNotEmpty()) {
+                        uiState.latestStockByBranchAndCode[draft.selectedBranchCode to trimmedCode]
+                    } else {
+                        null
+                    }
+                    if (trimmedCode.isNotEmpty() && (branchStock != null || draft.quantityInput.isNotBlank())) {
+                        val pastQty = branchStock ?: 0
+                        val enteredSold = draft.quantityInput.trim().toIntOrNull() ?: 0
+                        val qtyActualAfter = pastQty - enteredSold
+                        val pillColor = if (qtyActualAfter < 0) NegativeCoral else CardMint
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = pillColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, pillColor.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("daily_stock_preview_banner")
+                        ) {
+                            Text(
+                                text = "Stock Preview (${draft.selectedBranchCode}): Past Qty $pastQty → Qty Actual $qtyActualAfter (Sold: $enteredSold pcs)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pillColor,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     MandatorySupplierSelector(
                         suppliers = uiState.suppliers,
                         selectedSupplier = draft.supplierCategoryInput,

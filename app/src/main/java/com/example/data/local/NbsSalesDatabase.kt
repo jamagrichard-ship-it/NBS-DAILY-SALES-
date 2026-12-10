@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
         DeliveryRecordEntity::class,
         EomInventoryRecordEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class NbsSalesDatabase : RoomDatabase() {
@@ -164,6 +164,26 @@ abstract class NbsSalesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `inventory_records` ADD COLUMN `soldPcs` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "UPDATE `inventory_records` SET `soldPcs` = CASE WHEN `pastInventory` > `newInventory` THEN `pastInventory` - `newInventory` ELSE 0 END"
+                )
+                db.execSQL(
+                    "ALTER TABLE `eom_inventory_records` ADD COLUMN `pastQty` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `eom_inventory_records` ADD COLUMN `soldPcs` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "UPDATE `eom_inventory_records` SET `pastQty` = `systemQty`, `soldPcs` = CASE WHEN `systemQty` > `actualQty` THEN `systemQty` - `actualQty` ELSE 0 END"
+                )
+            }
+        }
+
         fun getInstance(context: Context): NbsSalesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -176,7 +196,7 @@ abstract class NbsSalesDatabase : RoomDatabase() {
                 NbsSalesDatabase::class.java,
                 "nbs_sales_database"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)
